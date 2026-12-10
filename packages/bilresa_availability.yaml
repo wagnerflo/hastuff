@@ -1,0 +1,63 @@
+# Battery and offline notifications for BILRESA remotes.
+#
+# Target is configurable via input_text.bilresa_notify_service (falls
+# back to a persistent notification if unset).
+
+input_text:
+  bilresa_notify_service:
+    name: "BILRESA availability notify service"
+    icon: mdi:bell-cog
+    max: 255
+
+automation:
+  - alias: "BILRESA - battery low"
+    id: bilresa_battery_low
+    trigger:
+      - platform: template
+        value_template: >
+          {{ label_entities('bilresa_battery') | map('states')
+             | map('float', 99) | select('lt', 2.4) | list | count > 0 }}
+        for: "01:00:00"
+    action:
+      - variables:
+          low: >
+            {% set ns = namespace(items=[]) %}
+            {% for e in label_entities('bilresa_battery') %}
+              {% if states(e) | float(99) < 2.4 %}
+                {% set ns.items = ns.items + [state_attr(e,'friendly_name') ~ ' (' ~ states(e) ~ ' V)'] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.items | join(', ') }}
+      - service: >
+          {% set s = states('input_text.bilresa_notify_service') %}
+          {{ s if s not in ['', 'unknown', 'unavailable'] else 'notify.persistent_notification' }}
+        data:
+          title: "Battery low"
+          message: "Charge soon: {{ low }}"
+    mode: single
+
+  - alias: "BILRESA - unreachable"
+    id: bilresa_unreachable
+    trigger:
+      - platform: template
+        value_template: >
+          {{ label_entities('bilresa_battery') | map('states')
+             | select('eq', 'unavailable') | list | count > 0 }}
+        for: "24:00:00"
+    action:
+      - variables:
+          gone: >
+            {% set ns = namespace(items=[]) %}
+            {% for e in label_entities('bilresa_battery') %}
+              {% if states(e) == 'unavailable' %}
+                {% set ns.items = ns.items + [state_attr(e,'friendly_name') or e] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.items | join(', ') }}
+      - service: >
+          {% set s = states('input_text.bilresa_notify_service') %}
+          {{ s if s not in ['', 'unknown', 'unavailable'] else 'notify.persistent_notification' }}
+        data:
+          title: "Remote offline"
+          message: "No sign of life for 24 h: {{ gone }}"
+    mode: single
